@@ -1,0 +1,94 @@
+diff --git a/packages/simulator/src/simulator/datagen/state_machine/cup_stacking.py b/packages/simulator/src/simulator/datagen/state_machine/cup_stacking.py
+index 675d289..db9ce5b 100644
+--- a/packages/simulator/src/simulator/datagen/state_machine/cup_stacking.py
++++ b/packages/simulator/src/simulator/datagen/state_machine/cup_stacking.py
+@@ -47,8 +47,8 @@ _GRIPPER_DOWN_ROLL_W = math.pi
+ _GRIPPER_DOWN_PITCH_W = 0.0
+ _GRIPPER_DOWN_YAW_OFFSET_RANGE = (-0.15, 0.15)
+ 
+-_SUCCESS_X_RANGE = (-0.05, 0.05)
+-_SUCCESS_Y_RANGE = (-0.05, 0.05)
++_SUCCESS_XY_TOLERANCE = 0.02
++_SUCCESS_Z_RANGE = (0.08, 0.10)
+ 
+ _FRANKA_REST_JOINT_POS = {
+     "panda_joint1": 0.0,
+@@ -181,12 +181,10 @@ class CupStackingStateMachine(StateMachineBase):
+         blue_cup_pos = env.scene[_BLUE_CUP_NAME].data.root_pos_w - env.scene.env_origins
+         pink_cup_pos = env.scene[_PINK_CUP_NAME].data.root_pos_w - env.scene.env_origins
+ 
+-        done = torch.ones(env.num_envs, dtype=torch.bool, device=env.device)
+-        done = torch.logical_and(done, blue_cup_pos[:, 0] < pink_cup_pos[:, 0] + _SUCCESS_X_RANGE[1])
+-        done = torch.logical_and(done, blue_cup_pos[:, 0] > pink_cup_pos[:, 0] + _SUCCESS_X_RANGE[0])
+-        done = torch.logical_and(done, blue_cup_pos[:, 1] < pink_cup_pos[:, 1] + _SUCCESS_Y_RANGE[1])
+-        done = torch.logical_and(done, blue_cup_pos[:, 1] > pink_cup_pos[:, 1] + _SUCCESS_Y_RANGE[0])
+-        return done
++        offset = blue_cup_pos - pink_cup_pos
++        xy_ok = torch.all(torch.abs(offset[:, :2]) <= _SUCCESS_XY_TOLERANCE, dim=1)
++        z_ok = (offset[:, 2] >= _SUCCESS_Z_RANGE[0]) & (offset[:, 2] <= _SUCCESS_Z_RANGE[1])
++        return xy_ok & z_ok
+ 
+     def check_success(self, env) -> bool:
+         """True when every env completed the task."""
+diff --git a/packages/simulator/src/simulator/tasks/cup_stacking/cup_stacking_env_cfg.py b/packages/simulator/src/simulator/tasks/cup_stacking/cup_stacking_env_cfg.py
+index 59900fc..baf0c3a 100644
+--- a/packages/simulator/src/simulator/tasks/cup_stacking/cup_stacking_env_cfg.py
++++ b/packages/simulator/src/simulator/tasks/cup_stacking/cup_stacking_env_cfg.py
+@@ -44,7 +44,7 @@ class CupStackingSceneCfg(SingleArmFrankaTaskSceneCfg):
+             usd_path=str(KITCHEN_OBJECTS_ROOT / "BlueCup" / "BlueCup.usd"),
+             mass_props=MassPropertiesCfg(mass=0.1),
+         ),
+-        init_state=RigidObjectCfg.InitialStateCfg(pos=(8.95, 6.52, 1.0), rot=(1.0, 0.0, 0.0, 0.0)),
++        init_state=RigidObjectCfg.InitialStateCfg(pos=(8.90, 6.48, 1.0), rot=(1.0, 0.0, 0.0, 0.0)),
+     )
+ 
+     pink_cup: RigidObjectCfg = RigidObjectCfg(
+@@ -53,7 +53,7 @@ class CupStackingSceneCfg(SingleArmFrankaTaskSceneCfg):
+             usd_path=str(KITCHEN_OBJECTS_ROOT / "PinkCup" / "PinkCup.usd"),
+             mass_props=MassPropertiesCfg(mass=0.1),
+         ),
+-        init_state=RigidObjectCfg.InitialStateCfg(pos=(9.07, 6.43, 1.0), rot=(1.0, 0.0, 0.0, 0.0)),
++        init_state=RigidObjectCfg.InitialStateCfg(pos=(9.10, 6.48, 1.0), rot=(1.0, 0.0, 0.0, 0.0)),
+     )
+ 
+ 
+@@ -108,7 +108,7 @@ class CupStackingEnvCfg(SingleArmFrankaTaskEnvCfg):
+         "blue_cup": {"name": "blue cup", "color": "blue object"},
+         "pink_cup": {"name": "pink cup", "color": "pink object"},
+     }
+-    reference_weights: dict[str, float] = {"name": 0.99, "color": 0.01}
++    reference_weights: dict[str, float] = {"name": 0.5, "color": 0.5}
+     task_description_template: str = "pick up the {blue_cup} and place it on the {pink_cup}."
+ 
+     def __post_init__(self) -> None:
+@@ -157,13 +157,13 @@ class CupStackingEnvCfg(SingleArmFrankaTaskEnvCfg):
+                 randomize_objects_apart(
+                     pose_ranges={
+                         "blue_cup": {
+-                            "x": (-0.05, 0.05),
+-                            "y": (-0.05, 0.05),
++                            "x": (-0.10, 0.10),
++                            "y": (-0.10, 0.10),
+                             "z": (0.0, 0.0),
+                         },
+                         "pink_cup": {
+-                            "x": (0.02, 0.05),
+-                            "y": (0.02, 0.05),
++                            "x": (-0.10, 0.10),
++                            "y": (-0.10, 0.10),
+                             "z": (0.0, 0.0),
+                         },
+                     },
+@@ -173,10 +173,10 @@ class CupStackingEnvCfg(SingleArmFrankaTaskEnvCfg):
+                 # should cover; the evaluation files use intensity 2500-8000 and 3000-6500 K.
+                 randomize_light_conditions(
+                     "rect_light",
+-                    intensity_range=(4500.0, 5500.0),
++                    intensity_range=(2500.0, 8000.0),
+                     color_variation=0.0,
+                     textures=[],
+-                    color_temperature_range=(5300.0, 5900.0),
++                    color_temperature_range=(3000.0, 6500.0),
+                 ),
+                 choose_object_reference_forms(self.reference_weights),
+             ],
